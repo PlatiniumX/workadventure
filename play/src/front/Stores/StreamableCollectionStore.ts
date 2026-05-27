@@ -70,7 +70,8 @@ export const myCameraPeerStore: Readable<VideoBox> = derived([LL], ([$LL], set) 
                 stream.getVideoTracks().length > 0
             );
         }),
-        hasAudio: requestedMicrophoneState,
+        // hasAudio = true because the webcam has a microphone attached and could potentially play sound
+        hasAudio: writable(true),
         statusStore: writable("connected" as const),
         name: writable($LL.camera.my.nameTag()),
         showVoiceIndicator: localVoiceIndicatorStore,
