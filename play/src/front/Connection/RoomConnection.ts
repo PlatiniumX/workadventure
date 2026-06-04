@@ -103,6 +103,7 @@ import { abortTimeout } from "@workadventure/shared-utils/src/Abort/AbortTimeout
 import type { ReceiveEventEvent } from "../Api/Events/ReceiveEventEvent";
 import type { SetPlayerVariableEvent } from "../Api/Events/SetPlayerVariableEvent";
 import { iframeListener } from "../Api/IframeListener";
+import { analyticsClient } from "../Administration/AnalyticsClient";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { ENABLE_MAP_EDITOR, UPLOADER_URL, WOKA_SPEED } from "../Enum/EnvironmentVariable";
 import type { CompanionTextureDescriptionInterface } from "../Phaser/Companion/CompanionTextures";
@@ -328,6 +329,12 @@ export class RoomConnection implements RoomConnection {
 
         this.socket = new WorkAdventureWebSocket(url, subProtocols);
         this.websocketReconnectingStream = this.socket.reconnectingStream;
+        const reconnectingSubscription = this.websocketReconnectingStream.subscribe((isReconnecting) => {
+            if (isReconnecting) {
+                analyticsClient.websocketReconnecting();
+            }
+        });
+        this.onCleanup(() => reconnectingSubscription.unsubscribe());
 
         this.socket.onopen = () => {
             console.info("Socket has been opened");
@@ -790,6 +797,7 @@ export class RoomConnection implements RoomConnection {
             this._roomJoinedPromise.reject(event);
         }
         if (event.code !== 1000) {
+            analyticsClient.websocketConnectionLost(event.reason || String(event.code));
             Sentry.captureMessage(
                 "WebSocket closed by remote side. Code: " +
                     event.code +
@@ -803,6 +811,7 @@ export class RoomConnection implements RoomConnection {
     };
 
     private handleSocketError = (event: Event) => {
+        analyticsClient.websocketConnectionLost(event.type);
         this._websocketErrorStream.next(event);
     };
 

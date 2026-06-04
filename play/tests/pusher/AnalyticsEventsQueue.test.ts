@@ -138,7 +138,10 @@ describe("AnalyticsEventsQueue", () => {
         const queue = new AnalyticsEventsQueue(baseConfig, post, () => new Date("2026-04-24T12:00:06.000Z"));
         queue.setEnabled(true);
 
-        queue.enqueueVideoQualityReport({ samples: [videoQualitySample()] }, socketData());
+        queue.enqueueVideoQualityReport(
+            { samples: [videoQualitySample({ spaceName: "http://play.test/@/team/world/room#1#123" })] },
+            socketData()
+        );
         await queue.flush();
 
         const batch = post.mock.calls[0][1] as AnalyticsEventsBatch;
@@ -150,7 +153,7 @@ describe("AnalyticsEventsQueue", () => {
                 streamId: "stream-id",
                 remoteUserUuid: "remote-uuid",
                 remoteSpaceUserId: "remote-space-user",
-                spaceName: "world.space",
+                spaceName: "http://play.test/@/team/world/room#1#123",
                 streamCategory: "video",
                 transportType: "P2P",
                 fps: 24.5,

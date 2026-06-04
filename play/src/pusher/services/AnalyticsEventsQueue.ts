@@ -279,7 +279,6 @@ export class AnalyticsEventsQueue {
             return undefined;
         }
 
-        const spaceName = `${socketData.world}.${sample.spaceName}`;
         return {
             eventName: "media.video_quality.sample",
             source: "media",
@@ -291,7 +290,7 @@ export class AnalyticsEventsQueue {
                 sessionId: sample.sessionId ?? null,
                 remoteUserUuid: sample.remoteUserUuid ?? null,
                 remoteSpaceUserId: sample.remoteSpaceUserId,
-                spaceName,
+                spaceName: sample.spaceName,
                 streamCategory,
                 transportType,
                 relay: sample.relay ?? null,
@@ -348,6 +347,7 @@ export class AnalyticsEventsQueue {
                 message: error.message,
                 status: error.response?.status,
                 code: error.code,
+                response: error.response?.data,
             });
             return;
         }

@@ -47,4 +47,63 @@ describe("AnalyticsClient admin analytics sink", () => {
             ],
         });
     });
+
+    it("tracks bubble lock and chat actions in the admin sink", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.lockDiscussion();
+        analyticsClient.chatMessageSent("room");
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "bubble.lock.toggled",
+                    source: "front",
+                }),
+            ],
+        });
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "chat.message_sent",
+                    source: "front",
+                    properties: {
+                        chatContext: "room",
+                    },
+                }),
+            ],
+        });
+    });
+
+    it("tracks say and think bubbles in the admin sink", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.openSayBubble();
+        analyticsClient.openThinkBubble();
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "bubble.say.opened",
+                    source: "front",
+                }),
+            ],
+        });
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "bubble.think.opened",
+                    source: "front",
+                }),
+            ],
+        });
+    });
 });

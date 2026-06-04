@@ -18,6 +18,10 @@ export class AnalyticsPresenceTracker {
     public trackConnected(socketData: SocketData): void {
         const connectedAtMs = this.nowMs();
         const connectionId = this.connectionId(socketData);
+        if (this.connectedAtByConnectionId.has(connectionId)) {
+            return;
+        }
+
         this.connectedAtByConnectionId.set(connectionId, connectedAtMs);
 
         this.queue.enqueueEvent(
@@ -38,7 +42,11 @@ export class AnalyticsPresenceTracker {
     public trackDisconnected(socketData: SocketData, disconnectReason: DisconnectReason): void {
         const disconnectedAtMs = this.nowMs();
         const connectionId = this.connectionId(socketData);
-        const connectedAtMs = this.connectedAtByConnectionId.get(connectionId) ?? disconnectedAtMs;
+        const connectedAtMs = this.connectedAtByConnectionId.get(connectionId);
+        if (connectedAtMs === undefined) {
+            return;
+        }
+
         this.connectedAtByConnectionId.delete(connectionId);
 
         this.queue.enqueueEvent(

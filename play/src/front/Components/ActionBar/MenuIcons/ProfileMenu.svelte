@@ -117,6 +117,7 @@
             hideToolText: $LL.actionbar.issueReport.hideToolText(),
             isRequiredLabel: "",
             onFormOpen: () => {
+                analyticsClient.feedbackOpened("sentry");
                 // Disable the user inputs
                 gameManager.getCurrentGameScene().userInputManager.disableControls("store");
                 gameManager.getCurrentGameScene().userInputManager.disableRightClick();
@@ -130,6 +131,7 @@
                 form?.close();
             },
             onSubmitSuccess: () => {
+                analyticsClient.feedbackSubmitted("sentry");
                 gameManager.getCurrentGameScene().userInputManager.restoreControls("store");
                 gameManager.getCurrentGameScene().userInputManager.restoreRightClick();
                 // Remove the actor buttom from the DOM

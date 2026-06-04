@@ -247,6 +247,7 @@ export class SocketManager implements ZoneEventListener {
             const apiClient = await apiClientRepository.getClient(socketData.roomId, GRPC_MAX_MESSAGE_SIZE);
             streamToBack = apiClient.connectToRoom();
             let backConnectionCloseReason: string | undefined;
+            let analyticsPresenceConnectedTracked = false;
 
             client.getUserData().backConnection = streamToBack;
 
@@ -264,6 +265,10 @@ export class SocketManager implements ZoneEventListener {
 
                             // If this is the first message sent, send back the viewport.
                             this.handleViewport(client, client.getUserData().viewport);
+                            if (!analyticsPresenceConnectedTracked) {
+                                analyticsPresenceTracker.trackConnected(socketData);
+                                analyticsPresenceConnectedTracked = true;
+                            }
                             break;
                         }
                         case "refreshRoomMessage": {
@@ -391,7 +396,6 @@ export class SocketManager implements ZoneEventListener {
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
             clientEventsEmitter.emitClientJoin(socketData.userUuid, socketData.roomId);
-            analyticsPresenceTracker.trackConnected(socketData);
             joinRoomEventEmitted = true;
 
             const pusherToBackMessage: PusherToBackMessage = {
