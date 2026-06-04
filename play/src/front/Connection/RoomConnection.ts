@@ -53,6 +53,7 @@ import type {
     PrivateSpaceEvent,
     UpdateSpaceUserPusherToFrontMessage,
     AddSpaceUserMessage,
+    AnalyticsEventReportMessage,
     RemoveSpaceUserPusherToFrontMessage,
     PublicEventFrontToPusher,
     PrivateEventFrontToPusher,
@@ -149,6 +150,7 @@ export class RoomConnection implements RoomConnection {
     public readonly websocketReconnectingStream: Observable<boolean>;
     private userId: number | null = null;
     private _closed = false;
+    private readonly cleanupCallbacks: Array<() => void> = [];
     private tags: string[] = [];
     private canEdit = false;
 
@@ -805,6 +807,10 @@ export class RoomConnection implements RoomConnection {
     };
 
     private cleanupConnection(isNormalClosure: boolean) {
+        for (const callback of this.cleanupCallbacks.splice(0)) {
+            callback();
+        }
+
         // Cleanup queries:
         for (const query of this.queries.values()) {
             query.reject(new ConnectionClosedError("Socket closed"));
@@ -2172,6 +2178,19 @@ export class RoomConnection implements RoomConnection {
                 videoQualityReportMessage: message,
             },
         });
+    }
+
+    public emitAnalyticsEventReport(message: AnalyticsEventReportMessage): void {
+        this.send({
+            message: {
+                $case: "analyticsEventReportMessage",
+                analyticsEventReportMessage: message,
+            },
+        });
+    }
+
+    public onCleanup(callback: () => void): void {
+        this.cleanupCallbacks.push(callback);
     }
 
     // "force" bypasses pre-join queuing for messages that must be sent before the room is joined (e.g. joinRoomFrontMessage).

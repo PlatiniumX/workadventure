@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from "uuid";
 import axiosRetry, { exponentialDelay, isNetworkOrIdempotentRequestError } from "axios-retry";
 import { analyticsClient } from "../Administration/AnalyticsClient";
 import { userIsConnected, warningBannerStore } from "../Stores/MenuStore";
+import { isInActiveConversationStore } from "../Stores/StreamableCollectionStore";
 import { loginSceneVisibleIframeStore } from "../Stores/LoginSceneStore";
 import { _ServiceWorker } from "../Network/ServiceWorker";
 import { GameConnexionTypes, urlManager } from "../Url/UrlManager";
@@ -33,6 +34,7 @@ import { localUserStore } from "./LocalUserStore";
 import type { OnConnectInterface } from "./ConnexionModels";
 import { RoomConnection } from "./RoomConnection";
 import { HtmlUtils } from "./../WebRtc/HtmlUtils";
+import { subscribeToConversationAnalytics } from "../WebRtc/ConversationAnalytics";
 import { hasCapability } from "./Capabilities";
 
 const connectionRetryBaseDelayMs = 1_000;
@@ -456,6 +458,13 @@ class ConnectionManager {
                     // Set the default application integration for the room
 
                     this.bindWebsocketReconnectingToast(connection);
+                    analyticsClient.setAdminAnalyticsSender((message) => connection.emitAnalyticsEventReport(message));
+                    connection.onCleanup(() => analyticsClient.setAdminAnalyticsSender(undefined));
+                    connection.onCleanup(
+                        subscribeToConversationAnalytics(isInActiveConversationStore, (message) =>
+                            connection.emitAnalyticsEventReport(message)
+                        )
+                    );
                     this._roomConnectionStream.next(connection);
                     errorScreenStore.delete();
                     resolve(connect);

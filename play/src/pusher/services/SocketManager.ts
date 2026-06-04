@@ -73,6 +73,7 @@ import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
 import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
+import { analyticsPresenceTracker } from "./AnalyticsPresenceTracker";
 
 const debug = Debug("socket");
 
@@ -390,6 +391,7 @@ export class SocketManager implements ZoneEventListener {
 
             debug("Calling joinRoom '" + socketData.roomId + "'");
             clientEventsEmitter.emitClientJoin(socketData.userUuid, socketData.roomId);
+            analyticsPresenceTracker.trackConnected(socketData);
             joinRoomEventEmitted = true;
 
             const pusherToBackMessage: PusherToBackMessage = {
@@ -421,6 +423,7 @@ export class SocketManager implements ZoneEventListener {
             try {
                 if (joinRoomEventEmitted) {
                     clientEventsEmitter.emitClientLeave(socketData.userUuid, socketData.roomId);
+                    analyticsPresenceTracker.trackDisconnected(socketData, "join_failed");
                 }
             } catch (emitErr) {
                 console.warn("Error while emitting client leave after failed join:", emitErr);
@@ -764,6 +767,7 @@ export class SocketManager implements ZoneEventListener {
                 } finally {
                     //delete Client.roomId;
                     clientEventsEmitter.emitClientLeave(socketData.userUuid, socketData.roomId);
+                    analyticsPresenceTracker.trackDisconnected(socketData, "client_closed");
                     debug("User ", socketData.name, " left: ", socketData.userUuid);
                 }
             }

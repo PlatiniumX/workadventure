@@ -1,6 +1,13 @@
 import type { PostHog } from "@posthog/types";
+import type { AnalyticsEventReportMessage } from "@workadventure/messages";
 import type { Emoji } from "../Stores/Utils/emojiSchema";
 import { POSTHOG_API_KEY, POSTHOG_URL } from "../Enum/EnvironmentVariable";
+import { hasCapability } from "../Connection/Capabilities";
+
+type AdminAnalyticsProperties = Record<string, string | number | boolean | null | undefined>;
+type AdminAnalyticsSender = (message: AnalyticsEventReportMessage) => void;
+
+const ANALYTICS_EVENTS_CAPABILITY = "api/analytics/events-batch";
 
 declare global {
     interface Window {
@@ -10,6 +17,7 @@ declare global {
 
 class AnalyticsClient {
     private isEnabled_ = false;
+    private adminAnalyticsSender: AdminAnalyticsSender | undefined;
 
     constructor() {
         if ((POSTHOG_API_KEY || POSTHOG_URL) && (!POSTHOG_API_KEY || !POSTHOG_URL)) {
@@ -33,6 +41,29 @@ class AnalyticsClient {
 
     public get isEnabled(): boolean {
         return this.isEnabled_;
+    }
+
+    setAdminAnalyticsSender(sender: AdminAnalyticsSender | undefined): void {
+        this.adminAnalyticsSender = sender;
+    }
+
+    private trackAdminEvent(eventName: string, properties: AdminAnalyticsProperties = {}): void {
+        if (hasCapability(ANALYTICS_EVENTS_CAPABILITY) !== "v1" || !this.adminAnalyticsSender) {
+            return;
+        }
+
+        const clientEventTimeMs = Date.now();
+        this.adminAnalyticsSender({
+            events: [
+                {
+                    eventName,
+                    source: "front",
+                    clientEventTimeMs,
+                    eventId: `${eventName}:${clientEventTimeMs}:${Math.random().toString(36).slice(2)}`,
+                    properties,
+                },
+            ],
+        });
     }
 
     identifyUser(uuid: string, email: string | null, roomId: string | null): void {
@@ -299,28 +330,33 @@ class AnalyticsClient {
 
     toggleMapEditor(open: boolean): void {
         this.posthog?.capture(`wa_mapeditor_${open ? "open" : "close"}`);
+        this.trackAdminEvent(open ? "map_editor.opened" : "map_editor.closed");
     }
 
     addMapEditorProperty(type: string, propertyName: string): void {
         // 8 decembre 2023: this event is not used anymore
         // this.posthog?.capture(`wa_map-editor_${type}_add_${propertyName}_property`);
         this.posthog?.capture(`wa_map-editor_add_property`, { name: propertyName, type });
+        this.trackAdminEvent("map_editor.property.added", { name: propertyName, type });
     }
 
     removeMapEditorProperty(type: string, propertyName: string): void {
         // 8 decembre 2023: this event is not used anymore
         // this.posthog?.capture(`wa_map-editor_${type}_remove_${propertyName}_property`);
         this.posthog?.capture(`wa_map-editor_remove_property`, { name: propertyName, type });
+        this.trackAdminEvent("map_editor.property.removed", { name: propertyName, type });
     }
 
     openMapEditorTool(toolName: string): void {
         // 8 decembre 2023: this event is not used anymore
         // this.posthog?.capture(`wa_map-editor_open_${toolName}`);
         this.posthog?.capture(`wa_map-editor_open_tool`, { name: toolName });
+        this.trackAdminEvent("map_editor.tool.opened", { name: toolName });
     }
 
     clickPropertyMapEditor(name: string, style?: string): void {
         this.posthog?.capture(`wa_map-editor_click_property`, { name, style });
+        this.trackAdminEvent("map_editor.property.clicked", { name, style });
     }
 
     enterAreaMapEditor(id: string, name: string): void {
@@ -480,9 +516,11 @@ class AnalyticsClient {
     }
     openSayBubble(): void {
         this.posthog?.capture("wa_say_bubble_open");
+        this.trackAdminEvent("bubble.say.opened");
     }
     openThinkBubble(): void {
         this.posthog?.capture("wa_think_bubble_open");
+        this.trackAdminEvent("bubble.think.opened");
     }
     clickTopOpenMapExplorer(): void {
         this.posthog?.capture("wa_click_top_open_map_explorer");
