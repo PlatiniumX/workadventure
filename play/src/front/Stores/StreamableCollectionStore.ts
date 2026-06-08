@@ -24,7 +24,6 @@ import {
     localVolumeStore,
     mediaStreamConstraintsStore,
     requestedCameraState,
-    requestedMicrophoneState,
     silentStore,
 } from "./MediaStore";
 import { screenShareStreamElementsStore, videoStreamElementsStore } from "./PeerStore";
