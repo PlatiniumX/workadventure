@@ -488,14 +488,22 @@ class AnalyticsClient {
         this.trackAdminEvent("map_editor.property.clicked", { name, style });
     }
 
-    enterAreaMapEditor(id: string, name: string): void {
+    enterArea(id: string, name: string): void {
         this.posthog?.capture(`wa_map-editor_enter_area`, { id, name });
-        this.trackAdminEvent("map_editor.area.entered", { id, name });
+        this.trackAdminEvent("area.entered", { areaId: id, areaName: name });
+    }
+
+    leaveArea(id: string, name: string): void {
+        this.posthog?.capture(`wa_map-editor_leaver_area`, { id, name });
+        this.trackAdminEvent("area.left", { areaId: id, areaName: name });
+    }
+
+    enterAreaMapEditor(id: string, name: string): void {
+        this.enterArea(id, name);
     }
 
     leaveAreaMapEditor(id: string, name: string): void {
-        this.posthog?.capture(`wa_map-editor_leaver_area`, { id, name });
-        this.trackAdminEvent("map_editor.area.left", { id, name });
+        this.leaveArea(id, name);
     }
 
     turnTestSuccess(protocol: string | null): void {

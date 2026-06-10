@@ -106,4 +106,40 @@ describe("AnalyticsClient admin analytics sink", () => {
             ],
         });
     });
+
+    it("tracks area enter and leave events in the admin sink", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.enterArea("area-1", "Focus room");
+        analyticsClient.leaveArea("area-1", "Focus room");
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "area.entered",
+                    source: "front",
+                    properties: {
+                        areaId: "area-1",
+                        areaName: "Focus room",
+                    },
+                }),
+            ],
+        });
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "area.left",
+                    source: "front",
+                    properties: {
+                        areaId: "area-1",
+                        areaName: "Focus room",
+                    },
+                }),
+            ],
+        });
+    });
 });

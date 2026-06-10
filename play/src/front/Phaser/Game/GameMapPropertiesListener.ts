@@ -448,6 +448,10 @@ export class GameMapPropertiesListener {
         });
 
         this.gameMapFrontWrapper.onEnterArea((newAreas) => {
+            for (const area of newAreas) {
+                analyticsClient.enterAreaMapEditor(area.id, area.name);
+            }
+
             if (this.gameMapFrontWrapper.areasManager === undefined) {
                 return;
             }
@@ -461,6 +465,10 @@ export class GameMapPropertiesListener {
         });
 
         this.gameMapFrontWrapper.onLeaveArea((oldAreas) => {
+            for (const area of oldAreas) {
+                analyticsClient.leaveAreaMapEditor(area.id, area.name);
+            }
+
             if (
                 this.gameMapFrontWrapper.areasManager == undefined ||
                 this.gameMapFrontWrapper.areasManager.getAreaById == undefined

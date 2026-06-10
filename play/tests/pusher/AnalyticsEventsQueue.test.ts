@@ -45,7 +45,7 @@ describe("AnalyticsEventsQueue", () => {
                     connectionId: "connection-id",
                 },
             },
-            socketData()
+            socketData(),
         );
         await queue.flush();
 
@@ -81,7 +81,7 @@ describe("AnalyticsEventsQueue", () => {
                     "Content-Type": "application/json",
                 },
                 timeout: 500,
-            }
+            },
         );
         expect(queue.getStats()).toMatchObject({
             queueSize: 0,
@@ -103,7 +103,7 @@ describe("AnalyticsEventsQueue", () => {
                 eventId: "event-id",
                 properties: {},
             },
-            socketData({ analyticsEventsEnabled: false })
+            socketData({ analyticsEventsEnabled: false }),
         );
         await queue.flush();
 
@@ -133,6 +133,73 @@ describe("AnalyticsEventsQueue", () => {
         });
     });
 
+    it("splits batches rejected by admin validation and drops only invalid events", async () => {
+        const validationError = {
+            isAxiosError: true,
+            message: "Request failed with status code 422",
+            response: {
+                status: 422,
+                data: {
+                    errors: {
+                        "events.1.properties": ["The events.1.properties field is required."],
+                    },
+                },
+            },
+        };
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(validationError)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(validationError);
+        const queue = new AnalyticsEventsQueue(baseConfig, post);
+        queue.setEnabled(true);
+
+        queue.enqueueEvent(event("valid-event", "area.entered"), socketData());
+        queue.enqueueEvent(event("invalid-event", "status.changed"), socketData());
+        await queue.flush();
+
+        expect(post).toHaveBeenCalledTimes(3);
+        expect((post.mock.calls[1][1] as AnalyticsEventsBatch).events).toHaveLength(1);
+        expect((post.mock.calls[1][1] as AnalyticsEventsBatch).events[0].eventName).toBe("area.entered");
+        expect((post.mock.calls[2][1] as AnalyticsEventsBatch).events).toHaveLength(1);
+        expect((post.mock.calls[2][1] as AnalyticsEventsBatch).events[0].eventName).toBe("status.changed");
+        expect(queue.getStats()).toMatchObject({
+            droppedInvalid: 1,
+            eventsSent: 1,
+            flushErrors: 0,
+        });
+    });
+
+    it("keeps the batch failure when an individual retry fails outside validation", async () => {
+        const validationError = {
+            isAxiosError: true,
+            message: "Request failed with status code 422",
+            response: { status: 422 },
+        };
+        const serverError = {
+            isAxiosError: true,
+            message: "Request failed with status code 500",
+            response: { status: 500 },
+        };
+        const post = vi
+            .fn()
+            .mockRejectedValueOnce(validationError)
+            .mockResolvedValueOnce(undefined)
+            .mockRejectedValueOnce(serverError);
+        const queue = new AnalyticsEventsQueue(baseConfig, post);
+        queue.setEnabled(true);
+
+        queue.enqueueEvent(event("valid-event", "area.entered"), socketData());
+        queue.enqueueEvent(event("server-error-event", "status.changed"), socketData());
+        await queue.flush();
+
+        expect(queue.getStats()).toMatchObject({
+            droppedAfterSendFailure: 2,
+            eventsSent: 0,
+            flushErrors: 1,
+        });
+    });
+
     it("converts video quality reports to generic media events", async () => {
         const post = vi.fn().mockResolvedValue(undefined);
         const queue = new AnalyticsEventsQueue(baseConfig, post, () => new Date("2026-04-24T12:00:06.000Z"));
@@ -140,7 +207,7 @@ describe("AnalyticsEventsQueue", () => {
 
         queue.enqueueVideoQualityReport(
             { samples: [videoQualitySample({ spaceName: "http://play.test/@/team/world/room#1#123" })] },
-            socketData()
+            socketData(),
         );
         await queue.flush();
 
@@ -163,9 +230,9 @@ describe("AnalyticsEventsQueue", () => {
     });
 });
 
-function event(eventId: string) {
+function event(eventId: string, eventName = "user.connected") {
     return {
-        eventName: "user.connected",
+        eventName,
         source: "pusher" as const,
         clientEventTimeMs: Date.parse("2026-04-24T12:00:05.000Z"),
         eventId,

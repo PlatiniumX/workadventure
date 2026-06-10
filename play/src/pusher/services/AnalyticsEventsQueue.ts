@@ -79,7 +79,7 @@ export type AnalyticsEventsQueueStats = {
 type HttpPost = (
     url: string,
     payload: AnalyticsEventsBatch,
-    options: { headers: Record<string, string>; timeout: number }
+    options: { headers: Record<string, string>; timeout: number },
 ) => Promise<unknown>;
 
 export class AnalyticsEventsQueue {
@@ -100,7 +100,7 @@ export class AnalyticsEventsQueue {
         private readonly config: AnalyticsEventsQueueConfig,
         private readonly post: HttpPost = (url, payload, options) => axios.post(url, payload, options),
         private readonly now: () => Date = () => new Date(),
-        private readonly random: () => number = Math.random
+        private readonly random: () => number = Math.random,
     ) {
         this.endpointUrl = config.adminApiUrl
             ? `${config.adminApiUrl.replace(/\/+$/, "")}/api/analytics/events-batch`
@@ -179,9 +179,9 @@ export class AnalyticsEventsQueue {
         };
 
         try {
-            await this.sendWithRetry(batch);
+            const sentEvents = await this.sendWithRetry(batch);
             this.batchesSent += 1;
-            this.eventsSent += batchEvents.length;
+            this.eventsSent += sentEvents;
         } catch (error) {
             this.flushErrors += 1;
             this.droppedAfterSendFailure += batchEvents.length;
@@ -215,7 +215,7 @@ export class AnalyticsEventsQueue {
     private normalizeEvent(
         event: AnalyticsEventInput,
         socketData: SocketData,
-        pusherReceivedAt: string
+        pusherReceivedAt: string,
     ): AnalyticsEvent | undefined {
         if (
             !isRequiredString(event.eventName) ||
@@ -266,7 +266,7 @@ export class AnalyticsEventsQueue {
 
     private videoQualitySampleToEvent(
         sample: VideoQualitySampleMessage,
-        socketData: SocketData
+        socketData: SocketData,
     ): AnalyticsEventInput | undefined {
         const clientEventDate = new Date(sample.clientEventTimeMs);
         if (isNaN(clientEventDate.getTime()) || !isRequiredString(sample.streamId)) {
@@ -297,7 +297,7 @@ export class AnalyticsEventsQueue {
                 relayProtocol: toRelayProtocol(sample.relayProtocol),
                 livekitServerUrl: sample.livekitServerUrl ?? null,
                 fps: sample.fps,
-                fpsStdDev: Number.isFinite(sample.fpsStdDev) ? sample.fpsStdDev ?? null : null,
+                fpsStdDev: Number.isFinite(sample.fpsStdDev) ? (sample.fpsStdDev ?? null) : null,
                 jitter: sample.jitter,
                 bandwidthBytesPerSecond: sample.bandwidthBytesPerSecond,
                 frameWidth: Math.round(sample.frameWidth),
@@ -308,19 +308,30 @@ export class AnalyticsEventsQueue {
         };
     }
 
-    private async sendWithRetry(batch: AnalyticsEventsBatch): Promise<void> {
+    private async sendWithRetry(batch: AnalyticsEventsBatch): Promise<number> {
         if (!this.endpointUrl) {
-            return;
+            return 0;
         }
 
         try {
             await this.postBatch(batch);
-            return;
-        } catch {
+            return batch.events.length;
+        } catch (error) {
+            if (this.shouldSplitInvalidBatch(error, batch)) {
+                return await this.sendEventsIndividually(batch);
+            }
             await sleep(this.retryDelayMs());
         }
 
-        await this.postBatch(batch);
+        try {
+            await this.postBatch(batch);
+            return batch.events.length;
+        } catch (error) {
+            if (this.shouldSplitInvalidBatch(error, batch)) {
+                return await this.sendEventsIndividually(batch);
+            }
+            throw error;
+        }
     }
 
     private async postBatch(batch: AnalyticsEventsBatch): Promise<void> {
@@ -335,6 +346,41 @@ export class AnalyticsEventsQueue {
             },
             timeout: this.config.timeoutMs,
         });
+    }
+
+    private async sendEventsIndividually(batch: AnalyticsEventsBatch): Promise<number> {
+        let sentEvents = 0;
+
+        for (const event of batch.events) {
+            try {
+                await this.postBatch({
+                    ...batch,
+                    events: [event],
+                });
+                sentEvents += 1;
+            } catch (error) {
+                if (!this.isValidationError(error)) {
+                    throw error;
+                }
+
+                this.droppedInvalid += 1;
+                console.warn("Analytics event dropped after admin validation failed", {
+                    eventName: event.eventName,
+                    eventId: event.eventId,
+                    response: isAxiosError(error) ? error.response?.data : undefined,
+                });
+            }
+        }
+
+        return sentEvents;
+    }
+
+    private shouldSplitInvalidBatch(error: unknown, batch: AnalyticsEventsBatch): boolean {
+        return batch.events.length > 1 && this.isValidationError(error);
+    }
+
+    private isValidationError(error: unknown): boolean {
+        return isAxiosError(error) && error.response?.status === 422;
     }
 
     private retryDelayMs(): number {
