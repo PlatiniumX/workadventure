@@ -142,4 +142,102 @@ describe("AnalyticsClient admin analytics sink", () => {
             ],
         });
     });
+
+    it("tracks screen sharing start and end events in the admin sink", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.screenSharingStarted("screen-share-session-1", true);
+        analyticsClient.screenSharingEnded("screen-share-session-1", 42, true);
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "meeting.screenshare.started",
+                    source: "front",
+                    properties: {
+                        screenShareSessionId: "screen-share-session-1",
+                        hasAudio: true,
+                    },
+                }),
+            ],
+        });
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "meeting.screenshare.ended",
+                    source: "front",
+                    properties: {
+                        screenShareSessionId: "screen-share-session-1",
+                        durationSeconds: 42,
+                        hasAudio: true,
+                    },
+                }),
+            ],
+        });
+    });
+
+    it("enriches cowebsite openings coming from world properties", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.openedWebsite(new URL("https://example.com/secured/file.pdf?token=secret"), {
+            targetUrl: "https://example.com/files/file.pdf",
+            triggerProperty: "openLink",
+            areaId: "docs-zone",
+            areaName: "Docs zone",
+        });
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "cowebsite.opened",
+                    source: "front",
+                    properties: {
+                        url: "https://example.com/secured/file.pdf?token=secret",
+                        targetUrl: "https://example.com/files/file.pdf",
+                        mediaKind: "pdf",
+                        triggerProperty: "openLink",
+                        fileName: "file.pdf",
+                        fileExtension: "pdf",
+                        areaId: "docs-zone",
+                        areaName: "Docs zone",
+                        schemaVersion: 1,
+                    },
+                }),
+            ],
+        });
+    });
+
+    it("classifies generic website openings as website when no file extension is present", () => {
+        const sendAdmin = vi.fn();
+        analyticsClient.setAdminAnalyticsSender(sendAdmin);
+        window.capabilities = {
+            "api/analytics/events-batch": "v1",
+        };
+
+        analyticsClient.openedWebsite(new URL("https://example.com/workadventure"), {
+            triggerProperty: "other",
+        });
+
+        expect(sendAdmin).toHaveBeenCalledWith({
+            events: [
+                expect.objectContaining({
+                    eventName: "cowebsite.opened",
+                    source: "front",
+                    properties: expect.objectContaining({
+                        targetUrl: "https://example.com/workadventure",
+                        mediaKind: "website",
+                        triggerProperty: "other",
+                    }),
+                }),
+            ],
+        });
+    });
 });

@@ -12,6 +12,26 @@ type MeetingAnalyticsProperties = {
     roomId?: string;
     meetingProvider?: "livekit" | "jitsi" | "webrtc";
 };
+type CowebsiteMediaKind =
+    | "pdf"
+    | "image"
+    | "video"
+    | "audio"
+    | "document"
+    | "presentation"
+    | "spreadsheet"
+    | "website"
+    | "other";
+type CowebsiteOpenedAnalyticsContext = {
+    targetUrl?: string;
+    mediaKind?: CowebsiteMediaKind;
+    triggerProperty?: "openLink" | "openWebsite" | "other";
+    fileName?: string;
+    fileExtension?: string;
+    areaId?: string;
+    areaName?: string;
+    schemaVersion?: number;
+};
 type ExperienceIssueProperties = {
     category?: string;
     reason?: string;
@@ -209,6 +229,21 @@ class AnalyticsClient {
         this.trackAdminEvent("meeting.screenshare.toggled");
     }
 
+    screenSharingStarted(screenShareSessionId: string, hasAudio: boolean): void {
+        this.trackAdminEvent("meeting.screenshare.started", {
+            screenShareSessionId,
+            hasAudio,
+        });
+    }
+
+    screenSharingEnded(screenShareSessionId: string, durationSeconds: number, hasAudio: boolean): void {
+        this.trackAdminEvent("meeting.screenshare.ended", {
+            screenShareSessionId,
+            durationSeconds,
+            hasAudio,
+        });
+    }
+
     follow(): void {
         this.posthog?.capture("wa_follow");
         this.trackAdminEvent("user.follow_requested");
@@ -309,9 +344,9 @@ class AnalyticsClient {
         this.trackAdminEvent("auth.logout_clicked");
     }
 
-    openedWebsite(url: URL): void {
+    openedWebsite(url: URL, context: CowebsiteOpenedAnalyticsContext = {}): void {
         this.posthog?.capture("wa_opened_website", { url: url.toString() });
-        this.trackAdminEvent("cowebsite.opened", { url: url.toString() });
+        this.trackAdminEvent("cowebsite.opened", this.buildCowebsiteOpenedProperties(url, context));
     }
 
     menuCredit(): void {
@@ -805,6 +840,112 @@ class AnalyticsClient {
 
     performanceIssue(properties: ExperienceIssueProperties = {}): void {
         this.trackAdminEvent("performance.issue", properties);
+    }
+
+    private buildCowebsiteOpenedProperties(
+        url: URL,
+        context: CowebsiteOpenedAnalyticsContext,
+    ): AdminAnalyticsProperties {
+        const targetUrl = context.targetUrl ?? url.toString();
+        const fileExtension = this.normalizeFileExtension(
+            context.fileExtension ?? this.getFileExtensionFromUrl(targetUrl),
+        );
+        const fileName = context.fileName ?? this.getFileNameFromUrl(targetUrl);
+        const mediaKind = context.mediaKind ?? this.inferCowebsiteMediaKind(targetUrl, fileExtension);
+
+        return {
+            url: url.toString(),
+            targetUrl,
+            mediaKind,
+            triggerProperty: context.triggerProperty ?? "other",
+            fileName,
+            fileExtension,
+            areaId: context.areaId,
+            areaName: context.areaName,
+            schemaVersion: context.schemaVersion ?? 1,
+        };
+    }
+
+    private getFileNameFromUrl(targetUrl: string): string | null {
+        try {
+            const pathname = new URL(targetUrl, window.location.origin).pathname;
+            const segments = pathname.split("/").filter(Boolean);
+            if (segments.length === 0) {
+                return null;
+            }
+
+            return decodeURIComponent(segments[segments.length - 1] ?? "") || null;
+        } catch (error) {
+            console.debug("Unable to extract cowebsite file name", error);
+            return null;
+        }
+    }
+
+    private getFileExtensionFromUrl(targetUrl: string): string | null {
+        const fileName = this.getFileNameFromUrl(targetUrl);
+        if (!fileName || !fileName.includes(".")) {
+            return null;
+        }
+
+        return this.normalizeFileExtension(fileName.split(".").pop() ?? null);
+    }
+
+    private normalizeFileExtension(extension: string | null | undefined): string | null {
+        if (!extension) {
+            return null;
+        }
+
+        return extension.trim().replace(/^\./, "").toLowerCase() || null;
+    }
+
+    private inferCowebsiteMediaKind(targetUrl: string, fileExtension: string | null): CowebsiteMediaKind {
+        if (!fileExtension) {
+            return this.looksLikeWebsiteUrl(targetUrl) ? "website" : "other";
+        }
+
+        if (fileExtension === "pdf") {
+            return "pdf";
+        }
+
+        if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(fileExtension)) {
+            return "image";
+        }
+
+        if (["mp4", "webm", "mov", "avi", "mkv", "ogv"].includes(fileExtension)) {
+            return "video";
+        }
+
+        if (["mp3", "wav", "ogg", "m4a", "aac", "flac"].includes(fileExtension)) {
+            return "audio";
+        }
+
+        if (["ppt", "pptx", "odp", "key"].includes(fileExtension)) {
+            return "presentation";
+        }
+
+        if (["xls", "xlsx", "ods", "csv", "tsv"].includes(fileExtension)) {
+            return "spreadsheet";
+        }
+
+        if (["doc", "docx", "odt", "rtf", "txt", "md"].includes(fileExtension)) {
+            return "document";
+        }
+
+        if (["html", "htm"].includes(fileExtension)) {
+            return "website";
+        }
+
+        return "other";
+    }
+
+    private looksLikeWebsiteUrl(targetUrl: string): boolean {
+        try {
+            const parsedUrl = new URL(targetUrl, window.location.origin);
+            return parsedUrl.protocol === "http:" || parsedUrl.protocol === "https:";
+        } catch (error) {
+            console.debug("Unable to classify cowebsite URL", error);
+            return false;
+        }
     }
     openSayBubble(): void {
         this.posthog?.capture("wa_say_bubble_open");
