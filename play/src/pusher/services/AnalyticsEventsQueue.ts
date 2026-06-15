@@ -349,15 +349,15 @@ export class AnalyticsEventsQueue {
     }
 
     private async sendEventsIndividually(batch: AnalyticsEventsBatch): Promise<number> {
-        let sentEvents = 0;
+        return batch.events.reduce<Promise<number>>(async (sentEventsPromise, event) => {
+            const sentEvents = await sentEventsPromise;
 
-        for (const event of batch.events) {
             try {
                 await this.postBatch({
                     ...batch,
                     events: [event],
                 });
-                sentEvents += 1;
+                return sentEvents + 1;
             } catch (error) {
                 if (!this.isValidationError(error)) {
                     throw error;
@@ -369,10 +369,9 @@ export class AnalyticsEventsQueue {
                     eventId: event.eventId,
                     response: isAxiosError(error) ? error.response?.data : undefined,
                 });
+                return sentEvents;
             }
-        }
-
-        return sentEvents;
+        }, Promise.resolve(0));
     }
 
     private shouldSplitInvalidBatch(error: unknown, batch: AnalyticsEventsBatch): boolean {

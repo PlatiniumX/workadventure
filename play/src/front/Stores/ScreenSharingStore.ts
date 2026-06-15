@@ -370,6 +370,8 @@ export const showDesktopCapturerSourcePicker = writable(false);
 
 export let desktopCapturerSourcePromiseResolve: ((source: DesktopCapturerSource | null) => void) | undefined;
 
+// This is a singleton so we can safely not ever unsubscribe from it.
+// eslint-disable-next-line svelte/no-ignored-unsubscribe
 screenSharingLocalStreamStore.subscribe((screenSharingLocalStream) => {
     const stream = screenSharingLocalStream.type === "success" ? screenSharingLocalStream.stream : undefined;
     const hasStream = !!stream;
@@ -381,7 +383,12 @@ screenSharingLocalStreamStore.subscribe((screenSharingLocalStream) => {
         analyticsClient.screenSharingStarted(screenSharingAnalyticsSessionId, screenSharingAnalyticsHasAudio);
     }
 
-    if (!hasStream && previousScreenSharingHadStream && screenSharingAnalyticsStartedAtMs && screenSharingAnalyticsSessionId) {
+    if (
+        !hasStream &&
+        previousScreenSharingHadStream &&
+        screenSharingAnalyticsStartedAtMs &&
+        screenSharingAnalyticsSessionId
+    ) {
         analyticsClient.screenSharingEnded(
             screenSharingAnalyticsSessionId,
             Math.max(1, Math.round((Date.now() - screenSharingAnalyticsStartedAtMs) / 1000)),

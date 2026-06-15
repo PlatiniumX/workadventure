@@ -13,6 +13,7 @@ import { isInRemoteConversation } from "../Stores/StreamableCollectionStore";
 import { currentPlayerGroupIdStore } from "../Stores/CurrentPlayerGroupStore";
 import { inJitsiStore } from "../Stores/MediaStore";
 import type { MeetingProvider } from "../WebRtc/ConversationAnalytics";
+import { subscribeToConversationAnalytics } from "../WebRtc/ConversationAnalytics";
 import { activeCommunicationProviderStore } from "../Stores/CommunicationProviderStore";
 import { loginSceneVisibleIframeStore } from "../Stores/LoginSceneStore";
 import { _ServiceWorker } from "../Network/ServiceWorker";
@@ -38,7 +39,6 @@ import { localUserStore } from "./LocalUserStore";
 import type { OnConnectInterface } from "./ConnexionModels";
 import { RoomConnection } from "./RoomConnection";
 import { HtmlUtils } from "./../WebRtc/HtmlUtils";
-import { subscribeToConversationAnalytics } from "../WebRtc/ConversationAnalytics";
 import { hasCapability } from "./Capabilities";
 
 const connectionRetryBaseDelayMs = 1_000;
@@ -487,14 +487,14 @@ class ConnectionManager {
                             }
 
                             return undefined;
-                        }
+                        },
                     );
                     const analyticsConversationStore = derived(
                         [isInRemoteConversation, currentPlayerGroupIdStore, activeMeetingProviderStore],
                         ([$isInRemoteConversation, $currentPlayerGroupIdStore, $activeMeetingProviderStore]) =>
                             $isInRemoteConversation ||
                             $currentPlayerGroupIdStore !== undefined ||
-                            $activeMeetingProviderStore !== undefined
+                            $activeMeetingProviderStore !== undefined,
                     );
                     let previousMeetingProvider = get(activeMeetingProviderStore);
                     if (previousMeetingProvider) {
@@ -523,8 +523,8 @@ class ConnectionManager {
                             {
                                 conversationGroupIdStore: currentPlayerGroupIdStore,
                                 meetingProviderStore: activeMeetingProviderStore,
-                            }
-                        )
+                            },
+                        ),
                     );
                     this._roomConnectionStream.next(connection);
                     errorScreenStore.delete();

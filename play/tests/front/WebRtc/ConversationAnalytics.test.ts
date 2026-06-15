@@ -134,7 +134,7 @@ describe("subscribeToConversationAnalytics", () => {
         expect(heartbeatEvent?.properties.meetingSessionId).toEqual(heartbeatEvent?.properties.conversationId);
     });
 
-    it("emits conversation lifecycle events", async () => {
+    it("emits conversation lifecycle events", () => {
         window.capabilities = {
             "api/analytics/events-batch": "v1",
         };
@@ -151,7 +151,7 @@ describe("subscribeToConversationAnalytics", () => {
         ]);
     });
 
-    it("emits meeting provider changes while a meeting stays active", async () => {
+    it("emits meeting provider changes while a meeting stays active", () => {
         window.capabilities = {
             "api/analytics/events-batch": "v1",
         };
@@ -166,7 +166,7 @@ describe("subscribeToConversationAnalytics", () => {
         meetingProvider.set("jitsi");
 
         const providerChangedEvent = sentEvents(sendReport).find(
-            (event) => event.eventName === "meeting.provider_changed"
+            (event) => event.eventName === "meeting.provider_changed",
         );
 
         expect(providerChangedEvent?.properties.previousMeetingProvider).toEqual("livekit");
