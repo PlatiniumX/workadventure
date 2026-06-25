@@ -143,6 +143,7 @@ import { WorkAdventureWebSocket } from "./WorkAdventureWebSocket";
 // This must be greater than RoomManager's PING_INTERVAL
 const manualPingDelay = 100_000;
 const recordingQueryTimeoutMs = 60_000;
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 
 export class RoomConnection implements RoomConnection {
     public readonly socket: WorkAdventureWebSocket;
@@ -770,6 +771,14 @@ export class RoomConnection implements RoomConnection {
 
     // Event handlers as arrow function in order not to have to bind this explicitly
     private handleSocketClose = (event: CloseEvent) => {
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection socket closed`,
+            this.getDebugContext({
+                closeCode: event.code,
+                closeReason: event.reason,
+                wasClean: event.wasClean,
+            }),
+        );
         console.info("Socket has been closed", this.userId, this._closed, event);
         if (this.timeout) {
             clearTimeout(this.timeout);
@@ -801,6 +810,10 @@ export class RoomConnection implements RoomConnection {
     };
 
     private handleSocketError = (event: Event) => {
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection socket error`,
+            this.getDebugContext({ eventType: event.type }),
+        );
         this._websocketErrorStream.next(event);
     };
 
@@ -954,6 +967,10 @@ export class RoomConnection implements RoomConnection {
     }
 
     public closeConnection(): void {
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection close requested`,
+            this.getDebugContext({ closeCode: 1000, closeReason: "Room connection closed" }),
+        );
         this.socket?.close(1000, "Room connection closed");
         this.cleanupConnection(true);
         this._closed = true;
@@ -974,6 +991,10 @@ export class RoomConnection implements RoomConnection {
 
         const viewportMessage = this.toViewportMessage(viewport);
 
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection share position`,
+            this.getDebugContext({ messageType: "userMovesMessage" }),
+        );
         this.send({
             message: {
                 $case: "userMovesMessage",
@@ -991,6 +1012,10 @@ export class RoomConnection implements RoomConnection {
             // Any call to setViewport before might be triggered by Phaser because of the CameraManager on a bad viewport.
             return;
         }
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection set viewport`,
+            this.getDebugContext({ messageType: "viewportMessage" }),
+        );
         this.send({
             message: {
                 $case: "viewportMessage",
@@ -1960,6 +1985,10 @@ export class RoomConnection implements RoomConnection {
             console.warn(
                 "Timeout detected. No ping from the server received. Is your connection down? Closing connection.",
             );
+            console.warn(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} front room connection ping timeout`,
+                this.getDebugContext({ closeReason: "No ping from the server received" }),
+            );
             Sentry.captureMessage("RoomConnection: Ping timeout - closing connection");
             this.socket.close();
             this.cleanupConnection(false);
@@ -2274,5 +2303,18 @@ export class RoomConnection implements RoomConnection {
 
     get closed(): boolean {
         return this._closed;
+    }
+
+    private getDebugContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
+        return {
+            roomId: this.roomUrl,
+            userId: this.userId ?? undefined,
+            tabId: connectionManager.tabId,
+            isClosed: this._closed,
+            isRoomJoined: this.isRoomJoined,
+            joinRoomEmitted: this.joinRoomEmitted,
+            lastReceivedNonce: this.socket.getLastReceivedNonce(),
+            ...extra,
+        };
     }
 }

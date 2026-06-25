@@ -73,6 +73,7 @@ import { MaxUsersInAreaManager } from "./AreaPropertyEvents/MaxUsersInAreaManage
 export type ConnectCallback = (user: User, group: Group) => void;
 export type DisconnectCallback = (user: User, group: Group) => void;
 
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 const MEETING_INVITATION_MAX_REQUESTS = 50;
 const MEETING_INVITATION_MAX_REQUESTS_PER_USER = 3;
 const MEETING_INVITATION_REQUEST_WINDOW_MS = 10 * 60 * 1000; // 10 minutes
@@ -289,6 +290,13 @@ export class GameRoom implements BrothersFinder {
                 console.info(
                     `Detected reconnection from same tab for user ${joinRoomMessage.userUuid}. Killing stale connection.`,
                 );
+                console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} back same-tab reconnection replaces stale user`, {
+                    roomId: this.roomUrl,
+                    userUuid: joinRoomMessage.userUuid,
+                    userId: existingUser.id,
+                    tabId,
+                    closeReason: `A new connection from the same browser tab replaced this connection for user ${joinRoomMessage.userUuid}.`,
+                });
                 // Remove the stale user from the room
                 this.leave(existingUser);
                 endUserConnectionWithReason(

@@ -75,9 +75,79 @@ import RecordingService from "./RecordingService";
 import type { PusherWebSocket } from "./PusherWebSocket";
 
 const debug = Debug("socket");
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 
 export type AdminSocket = WebSocket<AdminSocketData>;
 export type SocketUpgradeFailed = WebSocket<UpgradeFailedData>;
+
+export function getBackConnectionCloseReason(
+    applicationCloseReason?: string,
+    backConnectionError?: unknown,
+): string {
+    if (applicationCloseReason !== undefined && applicationCloseReason !== "") {
+        return applicationCloseReason;
+    }
+
+    if (backConnectionError !== undefined) {
+        return `Back connection ended after gRPC error: ${formatGrpcErrorReason(backConnectionError)}`;
+    }
+
+    return "Back connection ended without an application close reason (gRPC end event).";
+}
+
+export function getBackConnectionSetupErrorReason(error: unknown): string {
+    return `Error while connecting to back server: ${formatErrorMessage(error)}`;
+}
+
+function formatGrpcErrorReason(error: unknown): string {
+    const parts: string[] = [];
+    const grpcError = error as {
+        code?: unknown;
+        details?: unknown;
+        message?: unknown;
+    };
+
+    if (grpcError.code !== undefined) {
+        parts.push(`code=${formatLogValue(grpcError.code)}`);
+    }
+    if (grpcError.details !== undefined && grpcError.details !== "") {
+        parts.push(`details=${formatLogValue(grpcError.details)}`);
+    }
+    if (grpcError.message !== undefined && grpcError.message !== "") {
+        parts.push(`message=${formatLogValue(grpcError.message)}`);
+    }
+
+    return parts.length > 0 ? parts.join(" ") : String(error);
+}
+
+function formatErrorMessage(error: unknown): string {
+    if (error instanceof Error && error.message !== "") {
+        return error.message;
+    }
+
+    return String(error);
+}
+
+function formatLogValue(value: unknown): string {
+    if (
+        typeof value === "string" ||
+        typeof value === "number" ||
+        typeof value === "boolean" ||
+        typeof value === "bigint"
+    ) {
+        return String(value);
+    }
+
+    if (value instanceof Error) {
+        return value.message;
+    }
+
+    try {
+        return JSON.stringify(value) ?? String(value);
+    } catch {
+        return Object.prototype.toString.call(value);
+    }
+}
 
 export class SocketManager implements ZoneEventListener {
     private static readonly RECORDING_QUERY_TIMEOUT_MS = 60_000;
@@ -236,6 +306,10 @@ export class SocketManager implements ZoneEventListener {
 
         let streamToBack: BackConnection | undefined;
         try {
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher connect to room start`,
+                this.getSocketDebugContext(client, "connectToRoomMessage"),
+            );
             const connectToRoomMessage: ConnectToRoomMessage = {
                 roomId: socketData.roomId,
                 tag: socketData.tags,
@@ -246,6 +320,7 @@ export class SocketManager implements ZoneEventListener {
             const apiClient = await apiClientRepository.getClient(socketData.roomId, GRPC_MAX_MESSAGE_SIZE);
             streamToBack = apiClient.connectToRoom();
             let backConnectionCloseReason: string | undefined;
+            let backConnectionError: unknown;
 
             client.getUserData().backConnection = streamToBack;
 
@@ -260,6 +335,10 @@ export class SocketManager implements ZoneEventListener {
                             socketData.userId = message.message.roomJoinedMessage.currentUserId;
                             socketData.spaceUserId =
                                 socketData.roomId + "_" + message.message.roomJoinedMessage.currentUserId;
+                            console.info(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher back room joined`,
+                                this.getSocketDebugContext(client, "roomJoinedMessage"),
+                            );
 
                             // If this is the first message sent, send back the viewport.
                             this.handleViewport(client, client.getUserData().viewport);
@@ -272,6 +351,12 @@ export class SocketManager implements ZoneEventListener {
                         }
                         case "backConnectionCloseReasonMessage": {
                             backConnectionCloseReason = message.message.backConnectionCloseReasonMessage.reason;
+                            console.warn(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher back connection close reason received`,
+                                this.getSocketDebugContext(client, "backConnectionCloseReasonMessage", {
+                                    closeReason: backConnectionCloseReason,
+                                }),
+                            );
                             return;
                         }
                     }
@@ -285,14 +370,22 @@ export class SocketManager implements ZoneEventListener {
                     try {
                         // Let's close the front connection if the back connection is closed. This way, we can retry connecting from the start.
                         if (!client.isDisconnecting()) {
-                            const connectionCloseReason =
-                                backConnectionCloseReason ?? "No close reason received from back server.";
+                            const connectionCloseReason = getBackConnectionCloseReason(
+                                backConnectionCloseReason,
+                                backConnectionError,
+                            );
                             console.warn(
                                 `Connection lost to back server '${apiClient.getChannel().getTarget()}' for room '${
                                     socketData.roomId
                                 }' and user '${socketData.userUuid}'/'${
                                     socketData.name
                                 }'. Reason: ${connectionCloseReason}`,
+                            );
+                            console.warn(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher back stream ended`,
+                                this.getSocketDebugContext(client, "streamEnd", {
+                                    closeReason: connectionCloseReason,
+                                }),
                             );
                             this.closeWebsocketConnection(client, 1011, `Back lost: ${connectionCloseReason}`);
                         }
@@ -303,18 +396,29 @@ export class SocketManager implements ZoneEventListener {
                 })
                 .on("error", (err: Error) => {
                     try {
+                        backConnectionError = err;
                         const date = new Date();
+                        const connectionCloseReason = getBackConnectionCloseReason(backConnectionCloseReason, err);
                         console.error(
                             "Error in connection to back server '" +
                                 apiClient.getChannel().getTarget() +
                                 "' for room '" +
                                 socketData.roomId +
-                                "'at :" +
-                                date.toLocaleString("en-GB"),
+                                "' at " +
+                                date.toLocaleString("en-GB") +
+                                ". Reason: " +
+                                connectionCloseReason,
                             err,
                         );
+                        console.warn(
+                            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher back stream error`,
+                            this.getSocketDebugContext(client, "streamError", {
+                                closeReason: connectionCloseReason,
+                                errorMessage: err.message,
+                            }),
+                        );
                         if (!client.isDisconnecting()) {
-                            this.closeWebsocketConnection(client, 1011, "Error while connecting to back server");
+                            this.closeWebsocketConnection(client, 1011, `Back lost: ${connectionCloseReason}`);
                         }
                     } catch (e: unknown) {
                         console.error("Error while handling error event in connection to back", e);
@@ -328,7 +432,11 @@ export class SocketManager implements ZoneEventListener {
                     connectToRoomMessage,
                 },
             };
-            streamToBack.write(pusherToBackMessage);
+            const writeAccepted = streamToBack.write(pusherToBackMessage);
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher wrote connect to back`,
+                this.getSocketDebugContext(client, "connectToRoomMessage", { writeAccepted }),
+            );
 
             const pusherRoom = await this.getOrCreateRoom(socketData.roomId);
             pusherRoom.join(client);
@@ -348,7 +456,7 @@ export class SocketManager implements ZoneEventListener {
             }
 
             // Let's close the websocket connection with an error code
-            this.closeWebsocketConnection(client, 1011, "Error while connecting to back server");
+            this.closeWebsocketConnection(client, 1011, getBackConnectionSetupErrorReason(e));
         }
     }
 
@@ -359,6 +467,10 @@ export class SocketManager implements ZoneEventListener {
         socketData.viewport = message.viewportMessage;
         socketData.name = message.name;
         socketData.availabilityStatus = message.availabilityStatus;
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher join room start`,
+            this.getSocketDebugContext(client, "joinRoomFrontMessage"),
+        );
 
         const streamToBack = socketData.backConnection;
         if (!streamToBack) {
@@ -398,10 +510,18 @@ export class SocketManager implements ZoneEventListener {
                     joinRoomMessage,
                 },
             };
-            streamToBack.write(pusherToBackMessage);
+            const writeAccepted = streamToBack.write(pusherToBackMessage);
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher wrote join room to back`,
+                this.getSocketDebugContext(client, "joinRoomMessage", { writeAccepted }),
+            );
 
             const pusherRoom = await this.getOrCreateRoom(socketData.roomId);
             pusherRoom.join(client);
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher joined local room`,
+                this.getSocketDebugContext(client, "joinRoomFrontMessage"),
+            );
         } catch (e) {
             Sentry.captureException(e);
             console.error(`An error occurred on "join_room" event`, e);
@@ -428,7 +548,7 @@ export class SocketManager implements ZoneEventListener {
             }
 
             // Let's close the websocket connection with an error code
-            this.closeWebsocketConnection(client, 1011, "Error while connecting to back server");
+            this.closeWebsocketConnection(client, 1011, getBackConnectionSetupErrorReason(e));
         }
     }
 
@@ -544,6 +664,13 @@ export class SocketManager implements ZoneEventListener {
     }
 
     private closeWebsocketConnection(client: PusherWebSocket, code: number, reason: string): void {
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher close websocket`,
+            this.getSocketDebugContext(client, "closeWebsocketConnection", {
+                closeCode: code,
+                closeReason: reason,
+            }),
+        );
         this.cleanupSocket(client);
         client.end(code, reason);
     }
@@ -555,6 +682,10 @@ export class SocketManager implements ZoneEventListener {
         }
 
         const socketData = client.getUserData();
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher cleanup socket`,
+            this.getSocketDebugContext(client, "cleanupSocket"),
+        );
 
         try {
             this.leaveRoom(client);
@@ -589,7 +720,19 @@ export class SocketManager implements ZoneEventListener {
             socketData.viewport = viewport;
 
             const room = this.rooms.get(socketData.roomId);
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher handle viewport`,
+                this.getSocketDebugContext(client, "viewportMessage", {
+                    hasRoom: room !== undefined,
+                }),
+            );
             if (!room) {
+                console.warn(
+                    `${ROOM_CONNECTION_DEBUG_PREFIX} pusher missing room while handling viewport`,
+                    this.getSocketDebugContext(client, "viewportMessage", {
+                        knownRoomIds: Array.from(this.rooms.keys()),
+                    }),
+                );
                 console.error("In SET_VIEWPORT, could not find world with id '", socketData.roomId, "'");
                 Sentry.captureException("In SET_VIEWPORT, could not find world with id ' " + socketData.roomId);
                 return;
@@ -608,12 +751,16 @@ export class SocketManager implements ZoneEventListener {
             throw new Error("Client has no back connection");
         }
 
-        socketData.backConnection.write({
+        const writeAccepted = socketData.backConnection.write({
             message: {
                 $case: "userMovesMessage",
                 userMovesMessage,
             },
         });
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher handle user moves`,
+            this.getSocketDebugContext(client, "userMovesMessage", { writeAccepted }),
+        );
 
         const viewport = userMovesMessage.viewport;
         if (viewport === undefined) {
@@ -756,6 +903,12 @@ export class SocketManager implements ZoneEventListener {
                         room.leave(socket);
                         this.deleteRoomIfEmpty(room);
                     } else {
+                        console.warn(
+                            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher leave room missing local room`,
+                            this.getSocketDebugContext(socket, "leaveRoom", {
+                                knownRoomIds: Array.from(this.rooms.keys()),
+                            }),
+                        );
                         console.error("Could not find the GameRoom the user is leaving!");
                         Sentry.captureException("Could not find the GameRoom the user is leaving!");
                     }
@@ -816,6 +969,10 @@ export class SocketManager implements ZoneEventListener {
             room.close();
             this.rooms.delete(room.roomUrl);
             debug("Room %s is empty. Deleting.", room.roomUrl);
+            console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room empty, deleting`, {
+                roomId: room.roomUrl,
+                remainingRooms: this.rooms.size,
+            });
         }
     }
 
@@ -830,22 +987,54 @@ export class SocketManager implements ZoneEventListener {
         //check and create new world for a room
         let room = this.rooms.get(roomUrl);
         if (room === undefined) {
+            console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher creating room`, {
+                roomId: roomUrl,
+                currentRooms: this.rooms.size,
+            });
             room = new PusherRoom(roomUrl, this);
             room.backConnectionClosedSignal.addEventListener(
                 "abort",
                 () => {
+                    console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room back connection closed, deleting`, {
+                        roomId: roomUrl,
+                        currentRooms: this.rooms.size,
+                    });
                     this.rooms.delete(roomUrl);
                 },
                 { once: true },
             );
             await room.init();
             this.rooms.set(roomUrl, room);
+            console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room created`, {
+                roomId: roomUrl,
+                currentRooms: this.rooms.size,
+            });
         }
         return room;
     }
 
     public getRooms(): Map<string, PusherRoom> {
         return this.rooms;
+    }
+
+    private getSocketDebugContext(
+        client: PusherWebSocket,
+        messageType: string,
+        extra: Record<string, unknown> = {},
+    ): Record<string, unknown> {
+        const socketData = client.getUserData();
+        return {
+            roomId: socketData.roomId,
+            userUuid: socketData.userUuid,
+            userId: socketData.userId,
+            tabId: socketData.tabId,
+            messageType,
+            isDisconnecting: client.isDisconnecting(),
+            hasBackConnection: socketData.backConnection !== undefined,
+            hasPusherRoomReference: socketData.pusherRoom !== undefined,
+            currentRooms: this.rooms.size,
+            ...extra,
+        };
     }
 
     public async emitSendUserMessage(userUuid: string, message: string, type: string, roomId: string): Promise<void> {

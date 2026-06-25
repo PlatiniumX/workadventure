@@ -61,6 +61,8 @@ type WebSocketContext = {
     clientLastReceivedNonce?: number;
 };
 
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
+
 export class PusherRoomSocketController {
     private readonly wrappersBySocket = new WeakMap<RawSocket, PusherWebSocket>();
     private readonly contextByTabKey = new Map<string, WebSocketContext>();
@@ -206,6 +208,11 @@ export class PusherRoomSocketController {
                         clientLastReceivedNonce !== undefined &&
                         this.canReplaceTransportWithoutUpgrade(query, websocketProtocol, tabContext)
                     ) {
+                        console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher transport replacement upgrade`, {
+                            roomId: "roomId" in query ? query.roomId : undefined,
+                            tabId: query.tabId,
+                            lastReceivedNonce: clientLastReceivedNonce,
+                        });
                         tabContext.clientLastReceivedNonce = clientLastReceivedNonce;
                         this.upgradeSocket(
                             upgradeAborted.aborted,
@@ -286,17 +293,22 @@ export class PusherRoomSocketController {
                     const clientLastReceivedNonce = context?.clientLastReceivedNonce;
 
                     if (context?.socket && clientLastReceivedNonce !== undefined && !context.socket.isDisconnecting()) {
-                        console.info("[PusherRoomSocketController] attempting transport replacement", {
-                            tabId,
-                            userUuid: socketData.userUuid,
-                            clientLastReceivedNonce,
-                        });
+                        console.info(
+                            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher attempting transport replacement`,
+                            this.getSocketDebugContext(socketData, { lastReceivedNonce: clientLastReceivedNonce }),
+                        );
                         try {
                             const replaced = context.socket.replaceSocket(rawSocket, clientLastReceivedNonce);
 
                             if (replaced) {
                                 this.clearContextCleanup(tabId);
                                 this.wrappersBySocket.set(rawSocket, context.socket);
+                                console.info(
+                                    `${ROOM_CONNECTION_DEBUG_PREFIX} pusher transport replacement succeeded`,
+                                    this.getSocketDebugContext(socketData, {
+                                        lastReceivedNonce: clientLastReceivedNonce,
+                                    }),
+                                );
 
                                 await config.reconnect(context.socket);
                             }
@@ -311,6 +323,14 @@ export class PusherRoomSocketController {
                         if (!context?.socket) {
                             this.contextByTabKey.delete(tabId);
                         }
+                        console.warn(
+                            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher transport replacement rejected`,
+                            this.getSocketDebugContext(socketData, {
+                                closeCode: 1008,
+                                closeReason: "Cannot replace socket: previous connection not retained",
+                                lastReceivedNonce: clientLastReceivedNonce,
+                            }),
+                        );
                         ws.end(1008, "Cannot replace socket: previous connection not retained");
                         return;
                     }
@@ -320,6 +340,10 @@ export class PusherRoomSocketController {
                     this.contextByTabKey.set(tabId, {
                         socket,
                     });
+                    console.info(
+                        `${ROOM_CONNECTION_DEBUG_PREFIX} pusher new logical websocket opened`,
+                        this.getSocketDebugContext(socketData),
+                    );
                     await config.open(socket);
                 })().catch((e) => {
                     Sentry.captureException(e);
@@ -381,6 +405,13 @@ export class PusherRoomSocketController {
                 }
 
                 socket.handleTransportClosed();
+                console.warn(
+                    `${ROOM_CONNECTION_DEBUG_PREFIX} pusher raw transport closed`,
+                    this.getSocketDebugContext(socketData, {
+                        closeCode: code,
+                        closeReason: reason,
+                    }),
+                );
 
                 const tabId = socketData.tabId;
                 const forgetContext = () => {
@@ -389,6 +420,13 @@ export class PusherRoomSocketController {
                     }
                 };
                 if (code === 1000 || code === 1001) {
+                    console.warn(
+                        `${ROOM_CONNECTION_DEBUG_PREFIX} pusher normal close cleans logical socket immediately`,
+                        this.getSocketDebugContext(socketData, {
+                            closeCode: code,
+                            closeReason: reason,
+                        }),
+                    );
                     Promise.resolve(config.close(socket, code, reason)).then(forgetContext, (e) => {
                         console.error(e);
                         forgetContext();
@@ -402,6 +440,14 @@ export class PusherRoomSocketController {
                         this.contextCleanupTimeoutsByTabKey.delete(tabId);
 
                         if (this.contextByTabKey.get(tabId)?.socket === socket) {
+                            console.warn(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher retention expired, cleaning logical socket`,
+                                this.getSocketDebugContext(socketData, {
+                                    closeCode: code,
+                                    closeReason: reason,
+                                    retentionMs: CLIENT_DISCONNECTION_RETENTION_MS,
+                                }),
+                            );
                             Promise.resolve(config.close(socket, code, reason)).then(forgetContext, (e) => {
                                 console.error(e);
                                 forgetContext();
@@ -410,6 +456,14 @@ export class PusherRoomSocketController {
                     }, CLIENT_DISCONNECTION_RETENTION_MS);
 
                     this.contextCleanupTimeoutsByTabKey.set(tabId, timeout);
+                    console.warn(
+                        `${ROOM_CONNECTION_DEBUG_PREFIX} pusher delayed logical cleanup scheduled`,
+                        this.getSocketDebugContext(socketData, {
+                            closeCode: code,
+                            closeReason: reason,
+                            retentionMs: CLIENT_DISCONNECTION_RETENTION_MS,
+                        }),
+                    );
                     return;
                 }
 
@@ -418,5 +472,18 @@ export class PusherRoomSocketController {
                 });
             },
         });
+    }
+
+    private getSocketDebugContext(
+        socketData: ConnectingSocketData,
+        extra: Record<string, unknown> = {},
+    ): Record<string, unknown> {
+        return {
+            roomId: socketData.roomId,
+            userUuid: socketData.userUuid,
+            userId: socketData.userId,
+            tabId: socketData.tabId,
+            ...extra,
+        };
     }
 }

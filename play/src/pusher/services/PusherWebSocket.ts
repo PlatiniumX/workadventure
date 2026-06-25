@@ -15,6 +15,8 @@ import type { SocketData } from "../models/Websocket/SocketData";
 
 export type RawSocket = WebSocket<SocketData>;
 
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
+
 export class PusherWebSocket {
     private static readonly KEEP_ALIVE_INTERVAL_MS = 25_000;
 
@@ -64,6 +66,7 @@ export class PusherWebSocket {
         if (!this.transportAvailable) {
             return;
         }
+        console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket drain`, this.getDebugContext());
         for (const { nonce, payload } of this.outgoingMessagesStore.getAfter(this.lastSentNonce)) {
             if (this.sendStoredPayload(nonce, payload) !== 1) {
                 return;
@@ -124,6 +127,10 @@ export class PusherWebSocket {
             console.trace("end already called on websocket");
             return;
         }
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket end`,
+            this.getDebugContext({ closeCode: args[0], closeReason: args[1] }),
+        );
         this._isDisconnecting = true;
         this.stopKeepAlive();
         this.stopBatching();
@@ -147,6 +154,7 @@ export class PusherWebSocket {
             return false;
         }
 
+        console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket start disconnecting`, this.getDebugContext());
         this._isDisconnecting = true;
         this.stopKeepAlive();
         this.stopBatching();
@@ -158,12 +166,17 @@ export class PusherWebSocket {
     }
 
     public handleTransportClosed(): void {
+        console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket transport closed`, this.getDebugContext());
         this.transportAvailable = false;
         this.stopKeepAlive();
     }
 
     public replaceSocket(newSocket: RawSocket, clientLastReceivedNonce: number): boolean {
         const socketData = this.socket.getUserData();
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket replace transport start`,
+            this.getDebugContext({ lastReceivedNonce: clientLastReceivedNonce }),
+        );
         console.info(
             `Replacing WebSocket transport for user ${socketData.userUuid} on tab ${socketData.tabId} (lastReceivedNonce=${clientLastReceivedNonce})`,
         );
@@ -175,6 +188,13 @@ export class PusherWebSocket {
                 }: server is missing messages to replay (lastReceivedNonce=${clientLastReceivedNonce}, oldestStoredNonce=${
                     this.outgoingMessagesStore.getAll()[0]?.nonce
                 })`,
+            );
+            console.warn(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket replace transport missing replay messages`,
+                this.getDebugContext({
+                    lastReceivedNonce: clientLastReceivedNonce,
+                    oldestStoredNonce: this.outgoingMessagesStore.getAll()[0]?.nonce,
+                }),
             );
             Sentry.captureMessage(
                 `Cannot replace WebSocket transport for user ${socketData.userUuid} on tab ${
@@ -201,6 +221,13 @@ export class PusherWebSocket {
             console.warn(
                 `Cannot replace WebSocket transport: user UUID mismatch (previous=${previousSocketData.userUuid}, new=${newSocketData.userUuid})`,
             );
+            console.warn(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket replace transport user mismatch`,
+                this.getDebugContext({
+                    previousUserUuid: previousSocketData.userUuid,
+                    newUserUuid: newSocketData.userUuid,
+                }),
+            );
             Sentry.captureMessage(
                 `Cannot replace WebSocket transport: user UUID mismatch (previous=${previousSocketData.userUuid}, new=${newSocketData.userUuid})`,
                 {
@@ -222,6 +249,13 @@ export class PusherWebSocket {
         this.lastSentNonce = clientLastReceivedNonce;
 
         this.startKeepAlive();
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} pusher websocket replace transport replay`,
+            this.getDebugContext({
+                lastReceivedNonce: clientLastReceivedNonce,
+                storedMessages: this.outgoingMessagesStore.getAll().length,
+            }),
+        );
         this.handleDrain();
 
         // Close the old transport only after rebinding so the logical connection keeps running.
@@ -288,5 +322,20 @@ export class PusherWebSocket {
             this.lastSentNonce = nonce;
         }
         return sendStatus;
+    }
+
+    private getDebugContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
+        const socketData = this.socket.getUserData();
+        return {
+            roomId: socketData.roomId,
+            userUuid: socketData.userUuid,
+            userId: socketData.userId,
+            tabId: socketData.tabId,
+            isDisconnecting: this._isDisconnecting,
+            transportAvailable: this.transportAvailable,
+            lastReceivedNonce: this.lastReceivedNonce,
+            lastSentNonce: this.lastSentNonce,
+            ...extra,
+        };
     }
 }

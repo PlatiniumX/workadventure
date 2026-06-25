@@ -10,6 +10,8 @@ import { CLIENT_DISCONNECTION_RETENTION_MS } from "../Enum/EnvironmentVariable";
 
 type WebSocketFactory = (url: string, protocols?: string[]) => WebSocket;
 
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
+
 export class WorkAdventureWebSocket {
     private static readonly RECONNECT_BASE_DELAY_MS = 500;
     private static readonly RECONNECT_MAX_DELAY_MS = 5_000;
@@ -57,6 +59,14 @@ export class WorkAdventureWebSocket {
             return;
         }
 
+        const messageType = message.message?.$case;
+        if (messageType === "viewportMessage" || messageType === "userMovesMessage") {
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket send`,
+                this.getDebugContext({ messageType }),
+            );
+        }
+
         const nonce = this.nextOutgoingNonce;
         const payloadWithNonce = FrontToPusherWebSocketMessage.encode({
             nonce,
@@ -76,6 +86,10 @@ export class WorkAdventureWebSocket {
     }
 
     public close(code?: number, reason?: string): void {
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket close requested`,
+            this.getDebugContext({ closeCode: code, closeReason: reason }),
+        );
         this.manuallyClosed = true;
         this.detachSocketListeners(this.socket);
         this.clearReconnectionTimeout();
@@ -95,12 +109,21 @@ export class WorkAdventureWebSocket {
 
     private handleOpenEvent = (): void => {
         const isReconnection = this.reconnectAttempted;
+        console.info(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket opened`,
+            this.getDebugContext({ isReconnection }),
+        );
         this.clearReconnectionTimeout();
         this.reconnectAttempted = false;
         this.reconnectAttempt = 0;
         this.reconnectStartedAt = undefined;
         if (isReconnection) {
-            for (const { payload } of this.outgoingMessagesStore.getAll()) {
+            const bufferedMessages = this.outgoingMessagesStore.getAll();
+            console.info(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket replay buffered messages`,
+                this.getDebugContext({ bufferedMessageCount: bufferedMessages.length }),
+            );
+            for (const { payload } of bufferedMessages) {
                 this.socket.send(payload);
             }
             this._reconnectingStream.next(false);
@@ -113,7 +136,18 @@ export class WorkAdventureWebSocket {
         this.clearReconnectionTimeout();
         this.detachSocketListeners(this.socket);
 
-        if (!this.manuallyClosed && this.shouldReconnect(event)) {
+        const shouldReconnect = !this.manuallyClosed && this.shouldReconnect(event);
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket close event`,
+            this.getDebugContext({
+                closeCode: event.code,
+                closeReason: event.reason,
+                wasClean: event.wasClean,
+                shouldReconnect,
+            }),
+        );
+
+        if (shouldReconnect) {
             this.reconnectAttempted = true;
             this.reconnectAttempt += 1;
             this.reconnectStartedAt ??= Date.now();
@@ -133,6 +167,10 @@ export class WorkAdventureWebSocket {
     };
 
     private handleErrorEvent = (event: Event): void => {
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket error event`,
+            this.getDebugContext({ eventType: event.type }),
+        );
         this.onerror?.call(this, event);
     };
 
@@ -214,13 +252,21 @@ export class WorkAdventureWebSocket {
 
     private scheduleReconnectAttempt(): void {
         this.clearReconnectionTimeout();
+        const reconnectDelayMs = this.getReconnectDelayMs();
         this.reconnectionTimeout = setTimeout(() => {
             if (this.manuallyClosed) {
                 return;
             }
-
+            console.warn(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket reconnect attempt`,
+                this.getDebugContext(),
+            );
             this.socket = this.createSocket();
-        }, this.getReconnectDelayMs());
+        }, reconnectDelayMs);
+        console.warn(
+            `${ROOM_CONNECTION_DEBUG_PREFIX} front websocket scheduled reconnect`,
+            this.getDebugContext({ reconnectDelayMs }),
+        );
     }
 
     private getReconnectDelayMs(): number {
@@ -237,5 +283,17 @@ export class WorkAdventureWebSocket {
 
         clearTimeout(this.reconnectionTimeout);
         this.reconnectionTimeout = undefined;
+    }
+
+    private getDebugContext(extra: Record<string, unknown> = {}): Record<string, unknown> {
+        return {
+            roomId: this.url.searchParams.get("roomId") ?? undefined,
+            tabId: this.url.searchParams.get("tabId") ?? undefined,
+            reconnectAttempt: this.reconnectAttempt,
+            lastReceivedNonce: this.lastReceivedNonce,
+            manuallyClosed: this.manuallyClosed,
+            readyState: this.socket.readyState,
+            ...extra,
+        };
     }
 }

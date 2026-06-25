@@ -13,6 +13,7 @@ import type { ViewportInterface } from "./Websocket/ViewportMessage";
 import type { ZoneEventListener } from "./Zone";
 
 const debug = Debug("room");
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 
 export class PusherRoom {
     private readonly positionNotifier: PositionDispatcher;
@@ -37,6 +38,14 @@ export class PusherRoom {
         if (this.isClosing) {
             throw new Error(`Cannot set viewport in room ${this.roomUrl}, connection is closing`);
         }
+        console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room set viewport`, {
+            roomId: this.roomUrl,
+            userUuid: socket.getUserData().userUuid,
+            userId: socket.getUserData().userId,
+            tabId: socket.getUserData().tabId,
+            listeners: this.listeners.size,
+            viewport,
+        });
         this.positionNotifier.setViewport(socket, viewport);
     }
 
@@ -45,6 +54,13 @@ export class PusherRoom {
             throw new Error(`Cannot join room ${this.roomUrl}, connection is closing`);
         }
         this.listeners.add(socket);
+        console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room join`, {
+            roomId: this.roomUrl,
+            userUuid: socket.getUserData().userUuid,
+            userId: socket.getUserData().userId,
+            tabId: socket.getUserData().tabId,
+            listeners: this.listeners.size,
+        });
 
         socket.getUserData().pusherRoom = this;
     }
@@ -52,6 +68,13 @@ export class PusherRoom {
     public leave(socket: PusherWebSocket): void {
         this.positionNotifier.removeViewport(socket);
         this.listeners.delete(socket);
+        console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room leave`, {
+            roomId: this.roomUrl,
+            userUuid: socket.getUserData().userUuid,
+            userId: socket.getUserData().userId,
+            tabId: socket.getUserData().tabId,
+            listeners: this.listeners.size,
+        });
         socket.getUserData().pusherRoom = undefined;
     }
 
@@ -104,6 +127,7 @@ export class PusherRoom {
      */
     public async init(): Promise<void> {
         debug("Opening connection to room %s on back server", this.roomUrl);
+        console.info(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room listen init`, { roomId: this.roomUrl });
         const apiClient = await apiClientRepository.getClient(this.roomUrl, GRPC_MAX_MESSAGE_SIZE);
         this.backConnection = apiClient.listenRoom();
         // Send init message to transmit the roomId
@@ -215,6 +239,11 @@ export class PusherRoom {
         this.backConnection.on("error", (err) => {
             if (!this.isClosing) {
                 debug("Error on back connection");
+                console.error(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room back connection error`, {
+                    roomId: this.roomUrl,
+                    listeners: this.listeners.size,
+                    errorMessage: err instanceof Error ? err.message : String(err),
+                });
                 this.close();
                 // Let's close all connections linked to that room
                 for (const listener of this.listeners) {
@@ -229,6 +258,10 @@ export class PusherRoom {
         this.backConnection.on("close", () => {
             if (!this.isClosing) {
                 debug("Close on back connection", this.roomUrl);
+                console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room back connection close`, {
+                    roomId: this.roomUrl,
+                    listeners: this.listeners.size,
+                });
                 this.close();
                 // Let's close all connections linked to that room
                 for (const listener of this.listeners) {
@@ -241,6 +274,10 @@ export class PusherRoom {
                             new Date().toLocaleString("en-GB"),
                     );
                 }
+                console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room back connection closed, aborting room`, {
+                    roomId: this.roomUrl,
+                    listeners: this.listeners.size,
+                });
                 this.backConnectionClosedAbortController.abort();
             }
         });
@@ -248,6 +285,11 @@ export class PusherRoom {
 
     public close(): void {
         debug("Closing connection to room %s on back server", this.roomUrl);
+        console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} pusher room close`, {
+            roomId: this.roomUrl,
+            listeners: this.listeners.size,
+            wasClosing: this.isClosing,
+        });
         this.isClosing = true;
         this.backConnection.cancel();
     }

@@ -86,6 +86,7 @@ import { emitError, endUserConnectionWithReason } from "./MessageHelpers";
 import { cpuTracker } from "./CpuTracker";
 
 const debug = Debug("socketmanager");
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 
 function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket): void {
     // TODO: should we batch those every 100ms?
@@ -1030,6 +1031,10 @@ export class SocketManager {
             if (deleted) {
                 gaugeManager.decNbRoomGauge();
             }
+            console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} back room empty, deleting`, {
+                roomId: room.roomUrl,
+                remainingRooms: this.resolvedRooms.size,
+            });
             debug('Room is empty. Deleting room "%s"', room.roomUrl);
         }
     }

@@ -51,6 +51,7 @@ export type EventSocket = ServerWritableStream<EventRequest, EventResponse>;
 // Note: PONG_TIMEOUT must be less than PING_INTERVAL
 const PONG_TIMEOUT = 70000; // PONG_TIMEOUT is > 1 minute because of Chrome heavy throttling. See: https://docs.google.com/document/d/11FhKHRcABGS4SWPFGwoL6g0ALMqrFKapCk5ZTKKupEk/edit#
 const PING_INTERVAL = 80000;
+const ROOM_CONNECTION_DEBUG_PREFIX = "[room-connection-debug]";
 
 const roomManager = {
     connectToRoom: (call: UserSocket): void => {
@@ -64,12 +65,40 @@ const roomManager = {
         const setUser = (myUser: User | null) => {
             user = myUser;
         };
+        const getDebugContext = (extra: Record<string, unknown> = {}) => ({
+            roomId: room?.roomUrl,
+            userUuid: user?.uuid,
+            userId: user?.id,
+            tabId: user?.tabId,
+            ...extra,
+        });
 
         const handleMessage = async (message: PusherToBackMessage) => {
             if (!message.message) {
                 console.error("Empty message received");
                 Sentry.captureException(`Empty message received ${JSON.stringify(room)}`);
                 return;
+            }
+
+            if (message.message.$case !== "pingMessage") {
+                console.info(
+                    `${ROOM_CONNECTION_DEBUG_PREFIX} back room stream message`,
+                    getDebugContext({
+                        messageType: message.message.$case,
+                        incomingRoomId:
+                            message.message.$case === "connectToRoomMessage"
+                                ? message.message.connectToRoomMessage.roomId
+                                : undefined,
+                        incomingUserUuid:
+                            message.message.$case === "joinRoomMessage"
+                                ? message.message.joinRoomMessage.userUuid
+                                : undefined,
+                        incomingTabId:
+                            message.message.$case === "joinRoomMessage"
+                                ? message.message.joinRoomMessage.tabId
+                                : undefined,
+                    }),
+                );
             }
 
             try {
@@ -81,21 +110,37 @@ const roomManager = {
                         );
                         if (call.writable) {
                             setRoom(gameRoom);
+                            console.info(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} back connect to room handled`,
+                                getDebugContext({
+                                    messageType: "connectToRoomMessage",
+                                    incomingRoomId: message.message.connectToRoomMessage.roomId,
+                                }),
+                            );
                         } else {
                             // Connection may have been closed before the init was finished, so we have to manually disconnect the user.
                             socketManager.cleanupRoomIfEmpty(gameRoom);
                         }
                     } else if (message.message.$case === "joinRoomMessage") {
                         if (room === null) {
-                            console.error("joinRoomMessage received before connectToRoomMessage");
-                            Sentry.captureMessage("joinRoomMessage received before connectToRoomMessage");
-                            emitError(call, new Error("joinRoomMessage received before connectToRoomMessage"));
-                            call.end();
+                            const reason = "joinRoomMessage received before connectToRoomMessage";
+                            console.error(reason);
+                            Sentry.captureMessage(reason);
+                            emitError(call, new Error(reason));
+                            closeConnection(reason);
                             return;
                         }
                         const myUser = await socketManager.handleJoinRoom(call, room, message.message.joinRoomMessage);
                         if (call.writable) {
                             setUser(myUser);
+                            console.info(
+                                `${ROOM_CONNECTION_DEBUG_PREFIX} back join room handled`,
+                                getDebugContext({
+                                    messageType: "joinRoomMessage",
+                                    incomingUserUuid: message.message.joinRoomMessage.userUuid,
+                                    incomingTabId: message.message.joinRoomMessage.tabId,
+                                }),
+                            );
                         } else {
                             // Connection may have been closed before the init was finished, so we have to manually disconnect the user.
                             if (room) {
@@ -247,6 +292,13 @@ const roomManager = {
         });
 
         const closeConnection = (reason?: string) => {
+            console.warn(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} back close room stream`,
+                getDebugContext({
+                    closeReason: reason,
+                    hasApplicationCloseReason: reason !== undefined,
+                }),
+            );
             if (user !== null && room !== null) {
                 socketManager.leaveRoom(room, user);
             }
@@ -268,12 +320,17 @@ const roomManager = {
 
         call.on("end", () => {
             debug("joinRoom ended for user %s", user?.name);
+            console.warn(`${ROOM_CONNECTION_DEBUG_PREFIX} back room stream ended`, getDebugContext());
             closeConnection();
         });
 
         call.on("error", (err: unknown) => {
             // Note: it seems "end" is called before "error" and therefore, user is null
             console.error("An error occurred in joinRoom stream for user", user?.name, ":", err);
+            console.error(
+                `${ROOM_CONNECTION_DEBUG_PREFIX} back room stream error`,
+                getDebugContext({ errorMessage: asError(err).message }),
+            );
             Sentry.captureException(err, {
                 user: user ?? undefined,
             });
@@ -319,6 +376,14 @@ const roomManager = {
                 );
                 const reason =
                     "Connection lost with user. The user did not send a pong message in time. You should never see this message in the browser.";
+                console.warn(
+                    `${ROOM_CONNECTION_DEBUG_PREFIX} back room stream pong timeout`,
+                    getDebugContext({
+                        closeReason: reason,
+                        pongTimeoutMs: PONG_TIMEOUT,
+                        pingIntervalMs: PING_INTERVAL,
+                    }),
+                );
                 call.write({
                     message: {
                         $case: "errorMessage",
