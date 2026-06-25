@@ -11,10 +11,6 @@ function isVolumeZero(volume: number[] | undefined): boolean {
     return volume !== undefined && volume.length > 0 && volume.every((v) => v === 0);
 }
 
-function hasSound(volume: number[] | undefined): boolean {
-    return volume !== undefined && volume.length > 0 && !isVolumeZero(volume);
-}
-
 let noSoundWarningZeroCount = 0;
 let soundValidationSampleCount = 0;
 let lastDeviceIdForSoundValidation: string | undefined;
@@ -34,7 +30,7 @@ export const noMicrophoneSoundWarningVisibleStore = derived(
         const isCurrentDeviceValidated =
             validatedDeviceId !== undefined && usedDeviceId !== undefined && usedDeviceId === validatedDeviceId;
 
-        if (shouldDetect && usedDeviceId !== undefined && hasSound(volume)) {
+        if (shouldDetect && usedDeviceId !== undefined && !isVolumeZero(volume)) {
             if (lastDeviceIdForSoundValidation !== usedDeviceId) {
                 lastDeviceIdForSoundValidation = usedDeviceId;
                 soundValidationSampleCount = 0;
